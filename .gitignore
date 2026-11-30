@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local configuration and databases
+.env
+backend/instance/*.db
+
+# Node and frontend build caches
+frontend/node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# Generated reports, logs, and editor files
+backend/generated_reports/
+*.log
+.DS_Store

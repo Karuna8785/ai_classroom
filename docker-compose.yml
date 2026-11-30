@@ -1,7 +1,7 @@
 services:
   api:
     build: ./backend
-    env_file: .env
+    command: sh -c "flask --app app seed && gunicorn --bind 0.0.0.0:5000 --workers 3 app:app"
     environment:
       DATABASE_URL: postgresql+psycopg://smart:smart@db:5432/smartclassroom
     depends_on:
