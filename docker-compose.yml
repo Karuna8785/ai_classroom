@@ -1,0 +1,32 @@
+services:
+  api:
+    build: ./backend
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://smart:smart@db:5432/smartclassroom
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - reports:/app/generated_reports
+  web:
+    build: ./frontend
+    depends_on: [api]
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: smartclassroom
+      POSTGRES_USER: smart
+      POSTGRES_PASSWORD: smart
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U smart -d smartclassroom"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes: [postgres:/var/lib/postgresql/data]
+  nginx:
+    image: nginx:1.27-alpine
+    ports: ["80:80"]
+    depends_on: [web, api]
+    volumes: [./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro]
+volumes: { postgres: {}, reports: {} }
