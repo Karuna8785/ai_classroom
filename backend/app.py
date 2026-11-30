@@ -25,7 +25,7 @@ class User(db.Model):
     verified = db.Column(db.Boolean, default=False)
     otp = db.Column(db.String(6)); otp_expires_at = db.Column(db.DateTime)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
-    student = db.relationship("Student", back_populates="user", uselist=False, cascade="all,delete-orphan")
+    student = db.relationship("Student", back_populates="user", uselist=False, cascade="all,delete-orphan", foreign_keys="Student.user_id")
     notifications = db.relationship("Notification", back_populates="user", cascade="all,delete-orphan")
     def public(self): return {"id": self.id, "name": self.name, "email": self.email, "role": self.role, "verified": self.verified}
 
@@ -151,6 +151,26 @@ def create_app():
             att,avg,weak=student_metrics(s); last=Prediction.query.filter_by(student_id=s.id).order_by(Prediction.created_at.desc()).first()
             cards.append({"student_id":s.id,"name":s.user.name,"roll_number":s.roll_number,"attendance":att,"average":avg,"risk":last.risk_level if last else "Unknown","risk_probability":last.probability if last else None,"weaknesses":weak})
         return {"role":user.role,"students":cards,"kpis":{"students":len(cards),"at_risk":sum(c["risk"] in ("High","Critical") for c in cards),"attendance":round(sum(c["attendance"] for c in cards)/len(cards),1) if cards else 0,"average":round(sum(c["average"] for c in cards)/len(cards),1) if cards else 0}}
+    @app.get("/api/subjects")
+    @jwt_required()
+    def subjects():
+        return {"items":[{"id":s.id,"code":s.code,"name":s.name} for s in Subject.query.order_by(Subject.name).all()]}
+    @app.get("/api/records")
+    @jwt_required()
+    def records():
+        user=current_user(); sid=request.args.get("student_id",type=int)
+        if user.role=="student": sid=user.student.id if user.student else None
+        elif user.role=="parent":
+            allowed_ids=[s.id for s in Student.query.filter_by(parent_id=user.id).all()]
+            if sid not in allowed_ids: return jsonify(error="Forbidden"),403
+        query=Student.query
+        if user.role=="parent" and not sid: query=query.filter(Student.id.in_(allowed_ids))
+        if sid: query=query.filter_by(id=sid)
+        students=query.all()
+        ids=[s.id for s in students]
+        attendance=Attendance.query.filter(Attendance.student_id.in_(ids)).order_by(Attendance.date.desc()).limit(300).all() if ids else []
+        marks=Mark.query.filter(Mark.student_id.in_(ids)).order_by(Mark.recorded_at.desc()).limit(300).all() if ids else []
+        return {"attendance":[{"student_id":r.student_id,"student":db.session.get(Student,r.student_id).user.name,"subject_id":r.subject_id,"subject":db.session.get(Subject,r.subject_id).name,"date":r.date.isoformat(),"present":r.present} for r in attendance],"marks":[{"student_id":r.student_id,"student":db.session.get(Student,r.student_id).user.name,"subject_id":r.subject_id,"subject":db.session.get(Subject,r.subject_id).name,"kind":r.kind,"score":r.score,"maximum":r.maximum,"date":r.recorded_at.date().isoformat()} for r in marks]}
     @app.get("/api/students")
     @allowed("faculty","admin")
     def students():
@@ -183,6 +203,7 @@ def create_app():
         user=current_user(); student=db.session.get(Student,target) if target else user.student
         if not student:return jsonify(error="Student not found"),404
         if user.role=="student" and student.user_id!=user.id:return jsonify(error="Forbidden"),403
+        if user.role=="parent" and student.parent_id!=user.id:return jsonify(error="Forbidden"),403
         att,avg,weak=student_metrics(student); assignment=float(data.get("assignment_completion",avg)); previous=float(data.get("previous_marks",avg)); study=float(data.get("study_hours",student.study_hours or 0)); quiz=float(data.get("quiz_marks",avg))
         from ml.predictor import predict_risk
         result=predict_risk([att,assignment,quiz,avg,previous,study])
@@ -207,6 +228,7 @@ def create_app():
     def report(fmt):
         user=current_user(); student=user.student if user.role=="student" else db.session.get(Student,request.args.get("student_id",type=int))
         if not student:return jsonify(error="student_id required"),400
+        if user.role=="parent" and student.parent_id!=user.id:return jsonify(error="Forbidden"),403
         from reports.generator import export_report
         path=export_report(student,fmt); return send_file(path,as_attachment=True,download_name=Path(path).name)
     @app.cli.command("seed")
